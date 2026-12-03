@@ -155,7 +155,7 @@ L_00A6:	CPI     0F7h	; клавиша F1 ?
 	CPI     0DFh	; клавиша F3 ?
 	JZ      L_07C8	; >> Бейсик
 	CPI     0BFh	; клавиша F4 ?
-	JZ      L_07AD	; >> Монитор СуперМонстр
+	JZ      L_07AD	; >> Монитор Отладчик
 	CPI     0E7h	; клавиши F1+F2 ?
 	JZ      L_00DA	; >> загрузка с флоповода
 	CPI     0D7h	; клавиши F1+F3 ?
@@ -1351,11 +1351,14 @@ L_078E:	.db 00Fh	; высота
 	.db 0FDh	; - |■■■■■■ ■|
 	.db 0FFh	; - |■■■■■■■■|
 ;
-L_07AD:	LXI  D, F4_LEN	; размер << Монитор СуперМонстр
+L_07AD:	LXI  D, F4_LEN	; размер << Монитор Отладчик
 	LXI  B, F4_PRG	; откуда
 	JMP     L_07CE
 ;
-L_07B6:	CALL    L_0846	; << загрузка модуля выгрузки данных через ПУ (в мониторе)
+L_07B6:	;CALL    L_0846	; << загрузка модуля выгрузки данных через ПУ (в мониторе)
+	LXI  H, 09400h
+	LXI  D, D_MV1
+	CALL	TSTMON	; проверка, загружен ли Монитор Вектора в варианте 1?
 	JNZ     L_042B	; >> загрузка с магнитофона
 	LXI  D, 001DAh	; размер + 100h
 	LXI  B, L_08D0	; откуда
@@ -1411,40 +1414,72 @@ L_07FF:	MOV  A, M
 L_0816:	JMP     L_0816	; если нет -- зацикливаемся...
 ;
 ;==========================================================
-L_0819:	LXI  H, 000C3h	; << реанимация 0 блока монитора (режим загрузки детектируется)
-	SHLD    00000h
-	SHLD    00005h
-	MVI  H, 076h	;	LXI  H, 076C3h	; !!
-	SHLD    00038h
-	CALL    L_0846
-	LXI  H, 00002h	; !!
-	JNZ     L_083B
-	MVI  M, 0F8h
-	MVI  L, 007h
-	MVI  M, 094h
-	MVI  L, 03Ah
-	MVI  M, 0FDh
-	RET
+L_0819:	LXI  H, 0FF00h	; << реанимация 0 блока монитора (режим загрузки детектируется)
+	LXI  D, D_M1
+	CALL	TSTMON
+	JZ	L_MN12	; Монитор ПК-6128ц, вариант 1
+;	MVI  H, 07Fh
+	LXI  D, D_M2
+	CALL	TSTMN0
+	MVI  H, 07Fh
+	JZ	L_MN12	; Монитор ПК-6128ц, вариант 2
+	MVI  H, 094h
+	LXI  D, D_MV1
+	CALL	TSTMON
+	JZ	L_MV12	; Монитор Вектор-06ц, вариант 1
+	MVI  H, 0D4h	; 54h+80h
+	LXI  D, D_MV2
+	CALL	TSTMN0
+	RNZ		; >>> Монитор-отладчик не найден
+	MVI  H, 054h	; Монитор Вектор-06ц, вариант 2
+L_MV12:	SHLD	00006h	; 09400h/05400h -- 
+	INX  D
+	LDAX D
+	ORI  078h
+	MOV  H, A
+	SHLD    00001h	; 0F800h/07800h
+	LDAX D
+	ORI  07Dh
+	MOV  H, A
+	MVI  L, 076h	; 0FD76h/07D76h
+	SHLD	00039h
+	JMP	L_MCON
 ;
-L_083B:	MVI  M, 078h
-	MVI  L, 007h
-	MVI  M, 054h
-	MVI  L, 03Ah
-	MVI  M, 07Dh
-	RET
+L_MN12:	SHLD    00001h	; 0FF00h/07F00h -- ПК-6128ц
+	DCR  H	
+	SHLD	00006h	; 0FE00h/07E00h
+	INX  D
+	LDAX D
+	MOV  L, A	; 0FE1Bh/07E1Fh
+L_MCON:	SHLD	00039h
+	MVI  A, 0C3h
+	STA	00000h
+	STA	00005h
+	STA	00038h
+	RET		; >>>
 ;
-L_0846:	LXI  H, 09400h
-	MOV  A, M
-	CPI     0C3h
-	RNZ
+TSTMN0:	MVI  A, 001h
+	OUT     00Eh	; Распределение памяти: Банк 0 - Банк 0
+TSTMON:	MVI  A, 0C3h
+	CMP  M		; =C3?
+	JNZ	TSTM00
 	INX  H
-	MOV  A, M
-	CPI     003h
-	RNZ
+	LDAX D
+	CMP  M		; =55?
+	JNZ	TSTM00
 	INX  H
-	MOV  A, M
-	CPI     094h
+	INX  D
+	LDAX D
+	CMP  M		; =FE?
+TSTM00:	MVI  A, 0
+	OUT     00Eh	; Распределение памяти: Банк 0 - Банк 1
+	MOV  L, A
 	RET
+;	
+D_M1:	.db 055h, 0FEh, 01Bh	; int FE1Bh
+D_M2:	.db 062h, 07Eh, 01Fh	; int 7E1Fh
+D_MV1:	.db 003h, 094h, 080h	; F800h, int FD76h
+D_MV2:	.db 003h, 054h, 000h	; 7800h, int 7D76h
 ;
 ;==========================================================
 L_0857:	LXI  H, L_0779	; картинка сети	; << загрузка из РС через порты ПУ-LPT
